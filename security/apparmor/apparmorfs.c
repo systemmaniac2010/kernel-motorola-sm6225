@@ -228,11 +228,6 @@ static void aafs_free_inode(struct inode *inode)
         free_inode_nonrcu(inode);
 }
 
-static void aafs_destroy_inode(struct inode *inode)
-{
-	call_rcu(&inode->i_rcu, aafs_i_callback);
-}
-
 static const struct super_operations aafs_super_ops = {
         .statfs = simple_statfs,
         .evict_inode = aafs_evict,
