@@ -1167,11 +1167,10 @@ static struct aa_label *sk_peer_label(struct sock *sk)
  * Note: for tcp only valid if using ipsec or cipso on lan
  */
 static int apparmor_socket_getpeersec_stream(struct socket *sock,
-					     char __user *optval,
-					     int __user *optlen,
+					     sockptr_t optval, sockptr_t optlen,
 					     unsigned int len)
 {
-	char *name;
+	char *name = NULL;
 	int slen, error = 0;
 	struct aa_label *label;
 	struct aa_label *peer;
@@ -1187,26 +1186,26 @@ static int apparmor_socket_getpeersec_stream(struct socket *sock,
 				 FLAG_HIDDEN_UNCONFINED, GFP_KERNEL);
 	/* don't include terminating \0 in slen, it breaks some apps */
 	if (slen < 0) {
-		error = -ENOMEM;
-	} else {
-		if (slen > len) {
-			error = -ERANGE;
-		} else if (copy_to_user(optval, name, slen)) {
-			error = -EFAULT;
-			goto out;
-		}
-		if (put_user(slen, optlen))
-			error = -EFAULT;
-out:
-		kfree(name);
-
+        	error = -ENOMEM;
+        	goto done_put;
+	}
+	if (slen > len) {
+		error = -ERANGE;
+		goto done_len;
 	}
 
-	aa_put_label(peer);
-done:
-	end_current_label_crit_section(label);
+       if (copy_to_sockptr(optval, name, slen))
+               error = -EFAULT;
+done_len:
+       if (copy_to_sockptr(optlen, &slen, sizeof(slen)))
+               error = -EFAULT;
 
-	return error;
+done_put:
+       end_current_label_crit_section(label);
+       aa_put_label(peer);
+done:
+       kfree(name);
+       return error;
 }
 
 /**
