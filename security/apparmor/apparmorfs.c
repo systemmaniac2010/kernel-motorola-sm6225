@@ -230,7 +230,7 @@ static void aafs_free_inode(struct inode *inode)
 static const struct super_operations aafs_super_ops = {
 	.statfs = simple_statfs,
 	.evict_inode = aafs_evict,
-	.free_inode = aafs_free_inode,
+	.destroy_inode = aafs_free_inode,
 	.show_path = aafs_show_path,
 };
 
