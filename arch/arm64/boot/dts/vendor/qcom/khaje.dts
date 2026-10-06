@@ -6,4 +6,13 @@
 	model = "Qualcomm Technologies, Inc. Khaje SoC";
 	compatible = "qcom,khaje";
 	qcom,board-id = <0 0>;
+	/* Console on the framebuffer the bootloader already painted. */
+	framebuffer@5c000000 {
+		compatible = "simple-framebuffer";
+		reg = <0x0 0x5c000000 0x0 0x009e4000>;
+		width = <1080>;
+		height = <2400>;
+		stride = <4320>;
+		format = "x8r8g8b8";
+	};
 };
