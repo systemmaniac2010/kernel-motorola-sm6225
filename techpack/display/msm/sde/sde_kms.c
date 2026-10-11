@@ -763,6 +763,8 @@ static int _sde_kms_release_splash_buffer(struct sde_kms *sde_kms,
 		return ret;
 	}
 	for (pfn_idx = pfn_start; pfn_idx < pfn_end; pfn_idx++)
+        	if (!pfn_valid(pfn_idx))
+                	continue;
 		free_reserved_page(pfn_to_page(pfn_idx));
 
 	return ret;
