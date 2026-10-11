@@ -20,17 +20,7 @@
 /*
  * Some nodes need labels assigned to appear in __symbols__
  */
-	chosen: chosen {
-                /* Console on the framebuffer the bootloader already painted. */
-                framebuffer@5c000000 {
-                        compatible = "simple-framebuffer";
-                        reg = <0x0 0x5c000000 0x0 0x009e4000>;
-                        width = <1080>;
-                        height = <2400>;
-                        stride = <4320>;
-                        format = "x8r8g8b8";
-                };
-	 };
+	chosen: chosen { };
 	aliases: aliases { };
 	reserved_memory: reserved-memory { };
 	mot_batterydata: qcom,battery-data { };
