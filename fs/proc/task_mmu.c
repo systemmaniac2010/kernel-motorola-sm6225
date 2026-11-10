@@ -1761,7 +1761,18 @@ cont:
 		if (!page)
 			continue;
 
-		if (isolate_lru_page(compound_head(page)))
+		/*
+		 * vm_normal_page() may return a compound tail page when the PMD
+		 * was just split by split_huge_pmd() above.  Normalize to the
+		 * compound head so that every subsequent operation in this loop
+		 * body works on the head page.  isolate_lru_page() on a tail
+		 * would return -EBUSY; more critically, list_add() further below
+		 * writes to tail->lru.next which aliases tail->compound_head in
+		 * struct page, corrupting the compound linkage and, via a later
+		 * restoration of compound_head, the LRU list pointer as well.
+		 */
+		page = compound_head(page);
+		if (isolate_lru_page(page))
 			continue;
 
 		/* MADV_FREE clears pte dirty bit and then marks the page
