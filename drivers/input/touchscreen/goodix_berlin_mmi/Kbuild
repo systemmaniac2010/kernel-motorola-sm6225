@@ -20,3 +20,4 @@ ifneq ($(filter m y,$(CONFIG_INPUT_TOUCHSCREEN_MMI)),)
 ccflags-y += -DCONFIG_INPUT_TOUCHSCREEN_MMI
 goodix_brl_mmi-objs += goodix_ts_mmi.o
 endif
+CFLAGS_goodix_ts_inspect.o += -Wframe-larger-than=4096
