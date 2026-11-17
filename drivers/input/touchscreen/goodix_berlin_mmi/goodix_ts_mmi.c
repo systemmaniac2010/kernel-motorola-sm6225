@@ -827,6 +827,66 @@ static int goodix_ts_mmi_charger_mode(struct device *dev, int mode)
 	return 0;
 }
 
+#if defined(CONFIG_BOARD_USES_DOUBLE_TAP_CTRL)
+/* Position of the double-tap gesture in the 0xA6 gesture mask */
+#define GOODIX_GESTURE_BIT_DOUBLE	7
+
+static unsigned int set_bit_in_pos(unsigned int val, int bit_pos)
+{
+	return val | (1U << bit_pos);
+}
+
+static unsigned int clear_bit_in_pos(unsigned int val, int bit_pos)
+{
+	return val & ~(1U << bit_pos);
+}
+
+/*
+ * Arm the touch IC for double tap wake. Only reached when
+ * CONFIG_BOARD_USES_DOUBLE_TAP_CTRL is set; see goodix_ts_mmi_panel_state()
+ * below, which otherwise keeps the original hw_ops->gesture(core_data, 0)
+ * call unconditionally.
+ *
+ * Goodix only documented the gesture mask for the BerlinB/BerlinD IC
+ * families, so any other ic_type is refused rather than guessed.
+ */
+static int goodix_berlin_gesture_setup(struct goodix_ts_core *core_data)
+{
+	const struct goodix_ts_hw_ops *hw_ops = core_data->hw_ops;
+	unsigned int gesture_cmd = 0;
+	unsigned int (*mod_func)(unsigned int, int) = set_bit_in_pos;
+	int ret;
+
+	if (core_data->bus->ic_type != IC_TYPE_BERLIN_B &&
+	    core_data->bus->ic_type != IC_TYPE_BERLIN_D) {
+		ts_err("gestures not supported on ic_type %d\n",
+		       core_data->bus->ic_type);
+		return -EINVAL;
+	}
+
+	if (core_data->bus->ic_type == IC_TYPE_BERLIN_D) {
+		/* GT9916: all bits set means no gesture, clear to enable */
+		gesture_cmd = 0xFFFF;
+		mod_func = clear_bit_in_pos;
+	}
+	gesture_cmd = mod_func(gesture_cmd, GOODIX_GESTURE_BIT_DOUBLE);
+	core_data->gesture_cmd = gesture_cmd;
+
+	if (core_data->bus->ic_type == IC_TYPE_BERLIN_D) {
+		/* enter gesture mode with every gesture masked off first */
+		ret = goodix_ts_send_cmd(core_data, ENTER_GESTURE_MODE_CMD,
+					 6, 0xFF, 0xFF);
+		if (ret < 0)
+			ts_err("Failed to send enter gesture mode\n");
+	}
+
+	hw_ops->gesture(core_data, gesture_cmd);
+	ts_info("Send enable gesture mode 0x%x\n", gesture_cmd);
+
+	return 0;
+}
+#endif
+
 static int goodix_ts_mmi_panel_state(struct device *dev,
 	enum ts_mmi_pm_mode from, enum ts_mmi_pm_mode to)
 {
@@ -840,8 +900,13 @@ static int goodix_ts_mmi_panel_state(struct device *dev,
 	switch (to) {
 	case TS_MMI_PM_GESTURE:
 		hw_ops->irq_enable(core_data, false);
-		if (hw_ops->gesture)
+		if (hw_ops->gesture) {
+#if defined(CONFIG_BOARD_USES_DOUBLE_TAP_CTRL)
+			goodix_berlin_gesture_setup(core_data);
+#else
 			hw_ops->gesture(core_data, 0);
+#endif
+		}
 		msleep(16);
 		hw_ops->irq_enable(core_data, true);
 		enable_irq_wake(core_data->irq);

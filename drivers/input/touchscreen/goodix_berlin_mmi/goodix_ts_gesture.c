@@ -257,6 +257,22 @@ static int gsx_gesture_ist(struct goodix_ts_core *cd,
 			ret = cd->imports->report_gesture(&mmi_event);
 			if (!ret)
 				PM_WAKEUP_EVENT(cd->gesture_wakelock, 3000);
+#ifdef CONFIG_GTP_GESTURE_WAKE_KEY
+			/*
+			 * The MMI class only reports KEY_F1 on its private
+			 * "double-tap" sensor input device, which is consumed by
+			 * the Android sensor HAL. Systems without that HAL
+			 * (Halium / Ubuntu Touch) wake on KEY_POWER, as the
+			 * non-MMI path below does. Independent of
+			 * CONFIG_BOARD_USES_DOUBLE_TAP_CTRL: harmless but
+			 * inert if that flag is off, since the IC would then
+			 * never actually be armed for gesture detection.
+			 */
+			input_report_key(cd->input_dev, KEY_POWER, 1);
+			input_sync(cd->input_dev);
+			input_report_key(cd->input_dev, KEY_POWER, 0);
+			input_sync(cd->input_dev);
+#endif
 			goto gesture_ist_exit;
 		}
 #endif
@@ -273,7 +289,11 @@ static int gsx_gesture_ist(struct goodix_ts_core *cd,
 	}
 
 re_send_ges_cmd:
+#if defined(CONFIG_BOARD_USES_DOUBLE_TAP_CTRL)
+	if (hw_ops->gesture(cd, cd->gesture_cmd))
+#else
 	if (hw_ops->gesture(cd, 0))
+#endif
 		ts_info("warning: failed re_send gesture cmd");
 gesture_ist_exit:
 	if (!cd->tools_ctrl_sync)

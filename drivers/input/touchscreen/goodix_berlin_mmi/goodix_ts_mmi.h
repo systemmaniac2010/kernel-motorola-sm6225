@@ -47,6 +47,10 @@ static void inline goodix_ts_mmi_dev_unregister(struct platform_device *ts_devic
 
 #define STYLUS_MODE_SWITCH_CMD     0xA4
 
+#if defined(CONFIG_BOARD_USES_DOUBLE_TAP_CTRL)
+#define ENTER_GESTURE_MODE_CMD     0xA6
+#endif
+
 #define INTERPOLATION_SWITCH_CMD   0xC1
 #define REPORT_RATE_DEFAULT        0x00
 #define REPORT_RATE_720HZ          0x01

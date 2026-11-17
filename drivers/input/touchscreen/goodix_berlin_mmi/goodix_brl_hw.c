@@ -237,17 +237,49 @@ int brl_resume(struct goodix_ts_core *cd)
 }
 
 #define GOODIX_GESTURE_CMD	0xA6
-int brl_gesture(struct goodix_ts_core *cd, int gesture_type)
+int brl_gesture(struct goodix_ts_core *cd, unsigned int gesture_type)
 {
 	struct goodix_ts_cmd cmd;
 
 	cmd.cmd = GOODIX_GESTURE_CMD;
+#if defined(CONFIG_BOARD_USES_DOUBLE_TAP_CTRL)
+	/*
+	 * The 0xA6 command carries a gesture mask whose width depends on the
+	 * IC: GT9916 (IC_TYPE_BERLIN_D) takes a 16 bit mask (bit cleared =
+	 * gesture enabled), GT9966/GT7986 (IC_TYPE_BERLIN_B) a 32 bit mask
+	 * (bit set = enabled). The length byte covers len+cmd+mask+2
+	 * checksum bytes, so a mask of the wrong width is rejected by the
+	 * firmware ("failed send gesture cmd") instead of arming anything.
+	 * This branch only exists when CONFIG_BOARD_USES_DOUBLE_TAP_CTRL is
+	 * set; with it unset this function is byte-for-byte identical to
+	 * the unpatched driver (see #else below).
+	 */
+	if (cd->bus->ic_type == IC_TYPE_BERLIN_D) {
+		cmd.len = 6;
+		cmd.data[0] = gesture_type & 0xFF;
+		cmd.data[1] = (gesture_type >> 8) & 0xFF;
+	} else if (cd->bus->ic_type == IC_TYPE_BERLIN_B) {
+		cmd.len = 8;
+		cmd.data[0] = gesture_type & 0xFF;
+		cmd.data[1] = (gesture_type >> 8) & 0xFF;
+		cmd.data[2] = (gesture_type >> 16) & 0xFF;
+		cmd.data[3] = (gesture_type >> 24) & 0xFF;
+	} else {
+#ifdef CONFIG_GTP_FOD
+		cmd.len = 6;
+#else
+		cmd.len = 5;
+#endif
+		cmd.data[0] = gesture_type & 0xFF;
+	}
+#else
 #ifdef CONFIG_GTP_FOD
 	cmd.len = 6;
 #else
 	cmd.len = 5;
 #endif
 	cmd.data[0] = gesture_type;
+#endif
 	if (cd->hw_ops->send_cmd(cd, &cmd))
 		ts_err("failed send gesture cmd");
 
