@@ -22,6 +22,15 @@ config GTP_FOD
 	help
 	  Say Y here to support FOD.
 
+config GTP_GESTURE_WAKE_KEY
+	bool "report KEY_POWER on double tap wakeup"
+	help
+	  Say Y here to also report a KEY_POWER press/release on the
+	  touchscreen input device when the IC wakes the system with a
+	  double tap, for systems that do not run the Motorola sensor HAL
+	  (Halium / Ubuntu Touch). Leave N on Android builds, where the
+	  power key press would toggle the screen a second time.
+
 config GTP_LIMIT_USE_SUPPLIER
 	bool "Goodix berlin limit use supplier"
 	default n
