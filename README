@@ -1,19 +1,383 @@
-Linux kernel
-============
+Linux kernel for the Motorola Moto G52 (rhode) - branch los-20
+==============================================================
 
-There are several guides for kernel developers and users. These guides can
-be rendered in a number of formats, like HTML and PDF. Please read
-Documentation/admin-guide/README.rst first.
+This is the kernel used by the Ubuntu Touch (Halium) port of the Motorola
+Moto G52 (codename rhode, Qualcomm SM6225 / Snapdragon 680, platform
+khaje / bengal). The branch is a fork of
 
-In order to build the documentation, use ``make htmldocs`` or
-``make pdfdocs``.  The formatted documentation can also be read online at:
+    https://github.com/LineageOS/android_kernel_motorola_sm6225
+    (branch lineage-20, Linux 4.19.304, version string 4.19.304-perf+)
 
-    https://www.kernel.org/doc/html/latest/
+with the changes listed in section 3.
 
-There are various text files in the Documentation/ subdirectory,
-several of them using the Restructured Text markup notation.
-See Documentation/00-INDEX for a list of what is contained in each file.
+Device repository and port README:
 
-Please read the Documentation/process/changes.rst file, as it contains the
-requirements for building and running the kernel, and information about
-the problems which may result by upgrading your kernel.
+    https://gitlab.com/ubports/porting/community-ports/android11/motorola-moto-g52/motorola-rhode/-/blob/main/README.md
+
+Contents
+
+    1. Building
+    2. Config fragments
+    3. Differences from LineageOS lineage-20
+    4. The WayDroid (Google apps) kernel crash: cause and fix
+    5. Removed debug fragments
+    6. Stock kernel documentation
+
+
+1. Building
+-----------
+
+The kernel is built by the Halium build tools from the device repository.
+The relevant lines of its deviceinfo file are:
+
+    deviceinfo_kernel_source_branch="los-20"
+    deviceinfo_kernel_defconfig="vendor/bengal-perf_defconfig
+        vendor/ext_config/moto-bengal.config
+        vendor/ext_config/rhode-default.config halium.config apparmor.config
+        audio-dlkm.config winebox.config khajecamera.config widi.config
+        devspecific.config dt2w.config"
+    deviceinfo_kernel_cmdline="console=tty0 systempart=/dev/mapper/system
+        log_buf_len=4M printk.devkmsg=on security=apparmor apparmor=1
+        selinux=0 ignore_loglevel"
+    clang: android13-gsi, revision r450784d (LLVM tools, lld)
+
+(The defconfig and cmdline values are single lines in the file; they are
+wrapped here.)
+
+The defconfig and the fragments are merged left to right, so a later
+fragment overrides an earlier one. The build script clones the pushed
+branch from GitLab, so a change has to be pushed before it shows up in a
+build.
+
+
+2. Config fragments
+-------------------
+
+All fragments live in arch/arm64/configs/. The first three entries come
+from the LineageOS tree (under vendor/); the rest were added for this port.
+
+    halium.config       namespaces (IPC, NET, PID, USER, UTS), devtmpfs,
+                        SysV IPC and the other options Halium requires
+    apparmor.config     AppArmor as the default security module (SELinux
+                        is switched off on the kernel command line)
+    audio-dlkm.config   audio techpack options, built as modules (taken from
+                        techpack/audio/config/bengalauto.conf)
+    winebox.config      CONFIG_BINFMT_MISC, used by Box64AndWine
+    khajecamera.config  Spectra camera options for khaje (taken from the
+                        techpack camera config files)
+    devspecific.config  netfilter, Bluetooth, filesystems, binder device
+                        names (including the WayDroid/anbox ones) and
+                        CONFIG_NETFILTER_XT_TARGET_CHECKSUM=m, which the
+                        WayDroid GApps image needs
+    dt2w.config         double-tap-to-wake options for the Goodix Berlin
+                        touchscreen driver
+    widi.config         one network scheduler option (CONFIG_NET_SCHED_HTB)
+
+Also in the tree, but not in the list in section 1:
+
+    snapd.config        SquashFS and the other options snapd needs
+    bengaldisp.config   display and video options from the bengal techpacks
+    no-selinux.config   CONFIG_SECURITY_SELINUX is not set
+
+
+3. Differences from LineageOS lineage-20
+----------------------------------------
+
+From a full diff of this branch against lineage-20 (63 files at the time
+the diff was audited):
+
+  - AppArmor: a newer AppArmor than the 4.19 original, including AF_UNIX
+    socket mediation (security/apparmor/af_unix.c), plus the generic kernel
+    changes that come with it: the sockptr_t helpers (include/linux/
+    sockptr.h and its users in net/core and security/), the ->free_inode
+    super-block operation (fs/inode.c, include/linux/fs.h), the
+    getpeersec_stream hook signature in the AppArmor, SELinux and Smack code,
+    and the new header include/linux/lsm_hook_defs.h.
+  - The config fragments from section 2.
+  - Goodix Berlin touchscreen driver (drivers/input/touchscreen/
+    goodix_berlin_mmi): double-tap-to-wake gesture support (work in
+    progress), behind a Kconfig option.
+  - drivers/android/binder.c: a small addition (global_pid_lookups).
+  - Build-related edits: drivers/gpu/drm/msm/msm_drv.c (strnstr replaced
+    by strstr) and fs/nfs/Makefile (-Wno-incompatible-function-pointer-types).
+  - techpack/display/msm/sde/sde_kms.c: the fix described in section 4.
+
+Two edits are left over from the investigation described in section 4 and
+do not take part in the fix: fs/proc/task_mmu.c (reclaim_pte_range) and
+mm/huge_memory.c (the try_to_unmap call). They were made while huge-page
+handling was suspected. They are candidates for reverting.
+
+
+4. The WayDroid (Google apps) kernel crash: cause and fix
+----------------------------------------------------------
+
+4.1 Summary
+
+Starting WayDroid with the Google apps (GApps) image could crash the whole
+phone with a kernel panic. Vanilla WayDroid never did. The cause was a
+display driver bug: a loop in _sde_kms_release_splash_buffer() was missing
+its braces, so once per boot the driver freed one page of memory that was
+in use (page cache of an ext4 file) instead of releasing the splash buffer.
+The freed page was handed out again while the page cache and the LRU lists
+still referenced it, which corrupted an LRU list. The kernel crashed much
+later, when memory pressure made kswapd walk that list.
+
+Fix: commit 65e2e8e8350d, "drm/msm/sde: add braces to the splash release
+loop". It puts both statements inside the loop body.
+
+4.2 Symptom
+
+With the GApps image running (it also needs the xt_CHECKSUM module and the
+CHECKSUM rule in the WayDroid network script), the phone panicked in the
+memory-reclaim thread. The trace from pstore/ramoops, shortened:
+
+    list_del corruption. prev->next should be ffffffbf2dc2ef88,
+        but was ffffffbf2c6bb488
+    WARNING: CPU: 5 PID: 152 at __list_del_entry_valid+0x54/0x10c
+    CPU: 5 PID: 152 Comm: kswapd0:0 Tainted: G S      WC   4.19.304-perf+
+    Call trace:
+     __list_del_entry_valid+0x54/0x10c
+     isolate_lru_pages+0x1a0/0x414
+     shrink_inactive_list+0x108/0x5dc
+     shrink_node_memcg+0x404/0x788
+     shrink_node+0xfc/0x3f4
+     kswapd+0x7b4/0xa68
+    Kernel BUG at isolate_lru_pages+0x410/0x414
+    Internal error: Oops - BUG: 0 [#1] PREEMPT SMP
+    Kernel panic - not syncing: Fatal exception
+
+The first line is the kernel noticing that a page list is damaged. The
+BUG() that follows is the default branch of isolate_lru_pages() in
+mm/vmscan.c, reached when a page that sits on an LRU list does not have the
+PG_lru flag set. Both say the same thing: the page lists are corrupted.
+The trace names the victim (kswapd), not the culprit.
+
+Kernels built with CONFIG_DEBUG_VM did not crash. That looked like a timing
+problem, and for a while the investigation looked for a race (huge pages,
+speculative page faults, page poisoning). It was none of these.
+
+4.3 Memory layout involved
+
+The device tree reserves two neighbouring regions for the display:
+
+    cont_splash_region@5c000000   size 0x00f00000  (15 MiB)  splash buffer
+    dfps_data_region@5cf00000     size 0x00100000  ( 1 MiB)  DSI PLL data
+
+/proc/iomem shows 5c000000-5cffffff as reserved. The two regions are
+treated differently:
+
+  - The DSI PLL driver (techpack/display/pll/pll_util.c,
+    mdss_pll_util_parse_dt_dfps) returns the dfps region to the kernel's page
+    allocator at probe time, early in boot. By design: from then on its
+    pages are ordinary memory. This includes pfn 0x5cf00 (physical address
+    0x5cf00000), the first page of the dfps region.
+  - The splash region (0x5c000000 - 0x5cefffff, pfn 0x5c000 - 0x5ceff,
+    3840 pages) is returned by the display driver when it takes over from
+    the bootloader splash, through _sde_kms_splash_mem_put() ->
+    _sde_kms_release_splash_buffer() in
+    techpack/display/msm/sde/sde_kms.c.
+
+4.4 The bug
+
+LineageOS releases the splash region like this (pfn_start / pfn_end are the
+first pfn of the region and the pfn just past its end):
+
+    for (pfn_idx = pfn_start; pfn_idx < pfn_end; pfn_idx++)
+        free_reserved_page(pfn_to_page(pfn_idx));
+
+This branch had a pfn_valid() check added to that loop, without braces:
+
+    for (pfn_idx = pfn_start; pfn_idx < pfn_end; pfn_idx++)
+        if (!pfn_valid(pfn_idx))
+            continue;
+        free_reserved_page(pfn_to_page(pfn_idx));   <- NOT part of the loop
+
+The loop body is only the if statement. The indentation of the last line
+suggests otherwise, but C does not care. The loop runs to the end doing
+nothing, then free_reserved_page() runs exactly once, with
+pfn_idx == pfn_end, which is 0x5cf00: the first page of the dfps region.
+So:
+
+  - the 3840 pages of the splash region were never released (15 MiB of RAM
+    lost), and
+  - one page outside the region, already in normal use, was freed.
+
+4.5 Chain of events (one boot, from the captured debug log)
+
+    early    DSI PLL driver gives the dfps region to the page allocator
+    7.687 s  pfn 0x5cf00 is allocated for ext4 page cache: pid 989,
+             filemap_fault -> ext4_filemap_fault -> page_cache_async_readahead
+    41.730 s the display handoff completes; the driver frees pfn 0x5cf00:
+             __free_pages <- _sde_kms_splash_mem_put <- sde_kms_complete_commit
+             <- complete_commit <- _msm_drm_commit_work_cb (kthread crtc_commit)
+
+The page at that moment is in use: it has a mapping (an ext4 file), is on an
+LRU list, and is charged to a memory cgroup. Its flags are
+referenced | uptodate | lru | arch_1 | mappedtodisk (0x20816).
+
+On a kernel built without CONFIG_DEBUG_VM nothing checks the page's flags at
+this point (see 4.7). The page goes onto the per-CPU free list, and the next
+single-page allocation on that CPU receives it, because that list is
+last-in, first-out. From then on the page has two owners: the new user, and
+the old page-cache and LRU bookkeeping. Moving the page on and off lists for
+one owner leaves the other owner's list pointers dangling, and an LRU list
+is torn.
+
+Nothing happens until reclaim touches the damaged list. Under memory
+pressure kswapd calls isolate_lru_pages(), finds the broken entry, and
+panics (4.2).
+
+What was observed: the crash (4.2), the free of a page that is in use (4.7),
+and the absence of the crash once that free no longer happens (4.10). The
+reuse step in between is reasoned from the allocator code, not observed
+directly.
+
+4.6 Why only the GApps image
+
+The GApps image needs far more memory than vanilla WayDroid. That is what
+brings kswapd to run hard enough to reach the damaged list. Vanilla WayDroid
+never put the phone under that pressure, so the damaged list was never
+walked. This part is an inference from the observed behaviour (vanilla
+never crashed, GApps with xt_CHECKSUM always did); it was not separately
+proven.
+
+4.7 Why debug kernels did not crash
+
+On a build without CONFIG_DEBUG_VM, mm/page_alloc.c (4.19) skips the flag
+check when an order-0 page is freed onto the per-CPU list
+(free_pcp_prepare() runs without check_free), and it does not check a page
+taken straight from that list either (check_new_pcp() returns false). The
+flags are only checked later, when pages are moved from the per-CPU list to
+the buddy free lists. A page that is handed out again before that happens is
+never checked, so the bad free is accepted silently (4.5).
+
+With CONFIG_DEBUG_VM the check runs at the moment of the free. PG_lru is one
+of the flags that must be clear when a page is freed
+(PAGE_FLAGS_CHECK_AT_FREE), so the allocator:
+
+  - prints "BUG: Bad page state" with the call trace of the free, and, with
+    page_owner enabled, the stack that allocated the page,
+  - sets taint bit B (value 32), and
+  - does not put the page on the free list. It is leaked instead.
+
+A leaked page is harmless. So the debug kernel was reporting the bug and,
+by the same check, hiding its effect. The report from the debug image
+(excerpt, long lines wrapped):
+
+    [   41.730631] BUG: Bad page state in process crtc_commit:78  pfn:5cf00
+    [   41.730647] page:ffffffbf7d73c000 count:0 mapcount:0
+                   mapping:ffffffe0a7a677b0 index:0x5
+    [   41.730655] flags: 0x20816(referenced|uptodate|lru|arch_1|mappedtodisk)
+    [   41.730674] page dumped because: page still charged to cgroup
+    [   41.730682] bad because of flags: 0x10(lru)
+    [   41.730691] page allocated via order 0, migratetype Movable,
+                   gfp_mask 0x6212ca(GFP_HIGHUSER_MOVABLE|__GFP_NOWARN|
+                   __GFP_NORETRY), pid 989, ts 7687190960 ns
+                    prep_new_page+0x188/0x1b4
+                    get_page_from_freelist+0x11dc/0x129c
+                    __alloc_pages_nodemask+0x158/0x1064
+                    __do_page_cache_readahead+0xfc/0x1c8
+                    ondemand_readahead+0x1e0/0x25c
+                    page_cache_async_readahead+0xb0/0xdc
+                    filemap_fault+0x1e8/0x8b8
+                    ext4_filemap_fault+0x30/0x4c
+    ...
+    [   41.730900] bad_page+0x164/0x178
+    [   41.730906] free_pages_check_bad+0x4c/0x9c
+    [   41.730911] free_unref_page_prepare+0x20c/0x254
+    [   41.730916] __free_pages+0x74/0xb4
+    [   41.730922] _sde_kms_splash_mem_put+0x1ac/0x20c
+    [   41.730927] sde_kms_complete_commit+0x318/0x4dc
+
+There was exactly one such report in the whole boot.
+
+The taint value is a quick way to see it without reading logs. On this
+kernel a clean boot reads 1540 (S = 4, W = 512, C = 1024). After the bad
+page the value is 1572, which is 1540 + 32 (B).
+
+4.8 How it was found
+
+ 1. Every crash left the same kswapd trace in pstore/ramoops (4.2): memory
+    corruption, not WayDroid or Android logic.
+ 2. Debug options made the crash disappear. That was treated as a clue to
+    follow, not as a fix.
+ 3. A debug image (CONFIG_DEBUG_VM plus page_owner=on) was rebooted and its
+    kernel log was saved with "dmesg -w" right after boot, before the 4 MB
+    log buffer could wrap. An earlier capture from a phone that had been up
+    for hours had already lost the message. The fresh log contained the
+    report in 4.7.
+ 4. The report names the freeing function. Comparing _sde_kms_release_
+    splash_buffer() with the LineageOS version showed the unbraced loop.
+ 5. A diff of the entire branch against lineage-20 (section 3, 63 files)
+    was audited for anything else able to cause this. Nothing else was
+    found.
+
+4.9 The fix
+
+    for (pfn_idx = pfn_start; pfn_idx < pfn_end; pfn_idx++) {
+        if (!pfn_valid(pfn_idx))
+            continue;
+        free_reserved_page(pfn_to_page(pfn_idx));
+    }
+
+Both statements are now inside the loop: every page of the splash region is
+released, and nothing beyond it is touched. The pfn_valid() check is kept.
+
+4.10 Verification
+
+The fixed kernel was built from the default fragment list in section 1,
+with no debug fragment, no bisect fragment and no page_owner on the command
+line.
+
+  - MemTotal (/proc/meminfo) before the fix: 5795596 kB. After: 5810952 kB.
+    The difference is 15356 kB. The 3840 pages of the splash region are
+    15360 kB. free_reserved_page() adds one page to the total each time it
+    is called, and the old code called it once, on a page that was already
+    counted, so the old total was one page (4 kB) too high:
+    15360 - 4 = 15356. The expected value was calculated before the test
+    and matched exactly.
+  - /proc/sys/kernel/tainted reads 1540 after the display handoff (checked
+    about 190 s after boot, before WayDroid was started). A bad page would
+    have made it 1572.
+  - WayDroid with the GApps image runs without the panic.
+
+4.11 Checking for the same mistake elsewhere
+
+Other Qualcomm display trees may carry the same pattern. This shows the
+loop and the lines around it:
+
+    git grep -n -B3 -A8 'free_reserved_page' -- techpack/display/msm/sde/sde_kms.c
+
+Every statement meant to run per page must be inside the braces of the
+loop. To check a running kernel, read the taint value and look for the
+report:
+
+    cat /proc/sys/kernel/tainted
+    dmesg | grep -A25 'Bad page state'
+
+A kernel that is not built with CONFIG_DEBUG_VM does not print the report;
+for that, build once with CONFIG_DEBUG_VM=y and CONFIG_PAGE_OWNER=y and add
+page_owner=on to the kernel command line.
+
+
+5. Removed debug fragments
+--------------------------
+
+arch/arm64/configs/debug-waydroid.config and
+arch/arm64/configs/waydroid-bisect.config were used while the crash was
+being chased. They were removed because the assumptions they were written
+under were wrong (a timing problem; huge pages; speculative page faults;
+"page poisoning masks the race"), and the crash is fixed without them.
+They are still in the history, for example:
+
+    git log --diff-filter=D --oneline -- arch/arm64/configs/debug-waydroid.config
+    git show <that commit>^:arch/arm64/configs/debug-waydroid.config
+
+
+6. Stock kernel documentation
+-----------------------------
+
+The upstream kernel documentation is unchanged. Start with
+Documentation/admin-guide/README.rst; requirements for building and running
+the kernel are in Documentation/process/changes.rst. The formatted
+documentation is at https://www.kernel.org/doc/html/latest/
